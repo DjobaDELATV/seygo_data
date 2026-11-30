@@ -5417,7 +5417,8 @@ def parse_tcg_ocg_set(
         # e.g. "Ghosts From the Past (set)" → "Ghosts From the Past"
         # so the lookup becomes "Set Card Lists:Ghosts From the Past (TCG-EN)" (correct)
         # instead of "Set Card Lists:Ghosts From the Past (set) (TCG-EN)" (missing).
-        # Same for regional sets, e.g. "Tournament Pack 2024 Vol.1 (OCG-AE)".
+        # Same for regional sets, e.g. "Tournament Pack 2024 Vol.1 (OCG-AE)",
+        # and early OCG sets, e.g. "Labyrinth of Nightmare (Japanese)" (OCG-JP).
         for suffix in (
             " (set)",
             " (TCG)",
@@ -5425,6 +5426,7 @@ def parse_tcg_ocg_set(
             " (Asian-English)",
             " (Simplified Chinese)",
             " (Korean)",
+            " (Japanese)",
         ):
             if setname.endswith(suffix):
                 setname = setname[: -len(suffix)]
