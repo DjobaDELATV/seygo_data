@@ -4380,6 +4380,11 @@ class SkippedSetListRow(typing.NamedTuple):
 SKIPPED_SET_LIST_ROWS: typing.List[SkippedSetListRow] = []
 """Rows of set lists that gave no printing, reported at the end of an import."""
 
+UNRESOLVED_SET_LIST_ROWS: typing.Dict[SkippedSetListRow, None] = {}
+"""Rows of set lists and galleries whose card's page we asked for and didn't get yet. The
+batcher never answers for a missing or invalid title, so the ones left at the end of an
+import are skipped rows too."""
+
 
 def skip_set_list_row(row: SkippedSetListRow, reason: str) -> None:
     row = row._replace(reason=reason)
@@ -4390,13 +4395,16 @@ def skip_set_list_row(row: SkippedSetListRow, reason: str) -> None:
 
 
 def report_skipped_set_list_rows() -> None:
+    for row in UNRESOLVED_SET_LIST_ROWS:
+        skip_set_list_row(row, "page not found")
+    UNRESOLVED_SET_LIST_ROWS.clear()
     if not SKIPPED_SET_LIST_ROWS:
         return
     by_reason: typing.Dict[str, int] = {}
     for row in SKIPPED_SET_LIST_ROWS:
         by_reason[row.reason] = by_reason.get(row.reason, 0) + 1
     logging.warning(
-        f"Skipped {len(SKIPPED_SET_LIST_ROWS)} rows of set lists: "
+        f"Skipped {len(SKIPPED_SET_LIST_ROWS)} rows of set lists and galleries: "
         + ", ".join(f"{n} {reason}" for reason, n in sorted(by_reason.items()))
     )
     SKIPPED_SET_LIST_ROWS.clear()
@@ -4646,8 +4654,14 @@ def parse_tcg_ocg_set(
     def get_card(name: str, row: typing.Optional[SkippedSetListRow] = None):
         class GetCardDecorator:
             def __init__(self, callback: typing.Callable[[Card], None]) -> None:
+                if row:
+                    UNRESOLVED_SET_LIST_ROWS[row] = None
+
                 @batcher.getPageID(name)
                 def getID(cardid: int, cardname: str):
+                    if row:
+                        UNRESOLVED_SET_LIST_ROWS.pop(row, None)
+
                     if cardid not in db.cards_by_yugipedia_id:
 
                         @batcher.getPageID(name + " (card)")
@@ -4841,7 +4855,7 @@ def parse_tcg_ocg_set(
                                     "no card name",
                                 )
                                 continue
-                            name = strip_invisible_chars(name.replace("#", ""))
+                            name = clean_set_row_card_name(name)
                             col_index += 1
 
                             raw_description = get_row_description(post_comment)
@@ -5002,6 +5016,7 @@ def parse_tcg_ocg_set(
                     code: typing.Optional[str] = None,
                     description: typing.Optional[str] = None,
                     image_name: typing.Optional[str] = None,
+                    row: typing.Optional[SkippedSetListRow] = None,
                 ):
                     # A row can name a card by its page, like "X (Skill Card)", but the wiki
                     # names its files after the card's English name
@@ -5009,7 +5024,7 @@ def parse_tcg_ocg_set(
                         r" \(card\)$", "", name
                     ):
 
-                        @get_card(name)
+                        @get_card(name, row)
                         def onGetName(card: Card):
                             english = card.text.get(Language.ENGLISH)
                             add_card_image(
@@ -5024,6 +5039,7 @@ def parse_tcg_ocg_set(
                                 + image[len(image_name) :],
                                 code,
                                 description,
+                                row=row,
                             )
 
                         return
@@ -5120,7 +5136,7 @@ def parse_tcg_ocg_set(
                                         ImageLocator(edition, alt)
                                     ] = description
 
-                        @get_card(name)
+                        @get_card(name, row)
                         def do(card: Card):
                             onGetCard(card)
 
@@ -5196,7 +5212,7 @@ def parse_tcg_ocg_set(
                                     code = str(abbr_override.group(1))
 
                                 if len(cols) > col_index:
-                                    name = cols[col_index]
+                                    name = clean_set_row_card_name(cols[col_index])
                                     col_index += 1
                                 else:
                                     continue
@@ -5298,6 +5314,7 @@ def parse_tcg_ocg_set(
                                     )
                                     or section_description,
                                     image_name,
+                                    SkippedSetListRow(galleryname, code or "", row, ""),
                                 )
 
                 for subgallery in subgallery_htmls:
@@ -5959,6 +5976,15 @@ SERIES_DISAMBIG_SUFFIX = " (series)"
 def strip_invisible_chars(text: str) -> str:
     """Removes text direction marks, which set lists sometimes have after a card's name."""
     return re.sub("[\u200e\u200f\u202a-\u202e]", "", text)
+
+
+def clean_set_row_card_name(name: str) -> str:
+    """Gets the title of a card's page from its name in a row of a set list or gallery.
+
+    Rows escape "=" as "{{=}}", and can have a "#" the page's title can't have: the page of
+    "Jinzo #7" is "Jinzo 7".
+    """
+    return strip_invisible_chars(name.replace("{{=}}", "=").replace("#", "")).strip()
 
 
 def get_dl_row_card_name(row: str) -> str:
